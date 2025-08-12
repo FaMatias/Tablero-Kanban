@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Tablero Kanban 🚀</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f3f4f6;
+            min-height: 100vh;
+        }
+        .message-box {
+            display: none;
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            z-index: 1000;
+        }
+        .kanban-column {
+            min-width: 250px;
+            max-width: 350px;
+        }
+        .kanban-card {
+            cursor: grab;
+        }
+        .kanban-card:active {
+            cursor: grabbing;
+        }
+        .drag-over {
+            background-color: #e2e8f0 !important;
+            border-color: #3b82f6 !important;
+        }
+    </style>
+    <!-- Firebase Libraries -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, onSnapshot, collection, addDoc, serverTimestamp, updateDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        
+        // Función para manejar el inicio de sesión y la base de datos
+        async function setupFirebase() {
+            try {
+                const firebaseConfig = JSON.parse(typeof __firebase_config !== 'undefined' ? __firebase_config : '{}');
+                const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+                const app = initializeApp(firebaseConfig);
+                window.db = getFirestore(app);
+                window.auth = getAuth(app);
+                window.appId = appId;
+                
+                if (typeof __initial_auth_token !== 'undefined') {
+                    await signInWithCustomToken(window.auth, __initial_auth_token);
+                } else {
+                    await signInAnonymously(window.auth);
+                }
+                
+                console.log("Firebase setup complete.");
+
+                onAuthStateChanged(window.auth, (user) => {
+                    if (user) {
+                        window.userId = user.uid;
+                        document.getElementById('user-id-display').textContent = window.userId;
+                        console.log("User is signed in with UID:", window.userId);
+                        // Una vez autenticado, inicializamos la aplicación
+                        window.initializeApp();
+                    } else {
+                        console.log("No user is signed in.");
+                        document.getElementById('user-id-display').textContent = 'N/A';
+                    }
+                });
+
+            } catch (e) {
+                console.error("Error setting up Firebase:", e);
+                window.showMessage("Error al inicializar la base de datos. Por favor, recarga la página.", "error");
+            }
+        }
+        
+        // Espera a que se cargue la ventana para iniciar Firebase
+        window.addEventListener('load', setupFirebase);
+        
+        // Exportamos las funciones de Firebase para que estén disponibles globalmente
+        window.firebaseExports = {
+            doc, setDoc, onSnapshot, collection, addDoc, serverTimestamp, updateDoc
+        };
+
+    </script>
+</head>
+<body class="p-4 flex flex-col items-center justify-start min-h-screen relative">
+    <div class="bg-white p-8 rounded-2xl shadow-xl w-full max-w-6xl mx-auto flex flex-col gap-8 z-10">
+        <!-- Encabezado y ID de Usuario -->
+        <div class="flex flex-col items-center text-center">
+            <h1 class="text-4xl font-bold text-gray-800">Tablero Kanban 🚀</h1>
+            <p class="text-sm text-gray-500 mt-2">
+                ID de Usuario: <span id="user-id-display" class="font-mono text-xs text-gray-400">Cargando...</span>
+            </p>
+        </div>
+
+        <!-- Formulario para agregar una nueva tarea -->
+        <div class="flex flex-col gap-4 p-6 bg-gray-50 rounded-xl">
+            <h2 class="text-xl font-semibold text-gray-800">Crear una Nueva Tarea</h2>
+            <div class="flex flex-col md:flex-row gap-4">
+                <input type="text" id="taskInput" placeholder="Título de la tarea" class="flex-grow p-3 rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                <button id="addTaskBtn" class="bg-blue-600 text-white font-bold py-3 px-6 rounded-lg shadow-md hover:bg-blue-700 transition-colors">
+                    Añadir Tarea
+                </button>
+            </div>
+        </div>
+
+        <!-- Tablero Kanban -->
+        <div class="flex flex-col lg:flex-row gap-8 justify-around p-6 bg-gray-100 rounded-xl shadow-inner">
+            <!-- Columna "Por Hacer" -->
+            <div id="todo-column" class="kanban-column bg-white p-4 rounded-xl shadow-md flex-shrink-0" ondragover="allowDrop(event)" ondrop="drop(event, 'todo')" ondragleave="dragLeave(event)">
+                <h3 class="text-lg font-semibold mb-4 text-gray-800">Por Hacer</h3>
+                <div id="todo-list" class="space-y-4 min-h-[50px]">
+                    <!-- Las tareas se renderizan aquí -->
+                </div>
+            </div>
+            
+            <!-- Columna "En Progreso" -->
+            <div id="in-progress-column" class="kanban-column bg-white p-4 rounded-xl shadow-md flex-shrink-0" ondragover="allowDrop(event)" ondrop="drop(event, 'in-progress')" ondragleave="dragLeave(event)">
+                <h3 class="text-lg font-semibold mb-4 text-gray-800">En Progreso</h3>
+                <div id="in-progress-list" class="space-y-4 min-h-[50px]">
+                    <!-- Las tareas se renderizan aquí -->
+                </div>
+            </div>
+            
+            <!-- Columna "Terminado" -->
+            <div id="done-column" class="kanban-column bg-white p-4 rounded-xl shadow-md flex-shrink-0" ondragover="allowDrop(event)" ondrop="drop(event, 'done')" ondragleave="dragLeave(event)">
+                <h3 class="text-lg font-semibold mb-4 text-gray-800">Terminado</h3>
+                <div id="done-list" class="space-y-4 min-h-[50px]">
+                    <!-- Las tareas se renderizan aquí -->
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Mensaje de error/información -->
+    <div id="messageBox" class="message-box bg-red-500 text-white p-4 rounded-xl shadow-lg">
+        <p id="messageText"></p>
+    </div>
+    
+    <script type="module">
+        // Importamos las funciones de Firebase desde el ámbito global
+        const { doc, setDoc, onSnapshot, collection, addDoc, updateDoc, serverTimestamp } = window.firebaseExports;
+        
+        // --- Funciones de Utilidad ---
+        window.showMessage = function(text, type = 'info', duration = 3000) {
+            const messageBox = document.getElementById('messageBox');
+            const messageText = document.getElementById('messageText');
+            messageText.textContent = text;
+            messageBox.className = 'message-box p-4 rounded-xl shadow-lg';
+            if (type === 'error') {
+                messageBox.classList.add('bg-red-500', 'text-white');
+            } else if (type === 'success') {
+                messageBox.classList.add('bg-green-500', 'text-white');
+            } else {
+                messageBox.classList.add('bg-blue-500', 'text-white');
+            }
+            messageBox.style.display = 'block';
+            setTimeout(() => {
+                messageBox.style.display = 'none';
+            }, duration);
+        }
+
+        // --- Lógica Principal de la Aplicación ---
+        window.initializeApp = function() {
+            const taskInput = document.getElementById('taskInput');
+            const addTaskBtn = document.getElementById('addTaskBtn');
+            const lists = {
+                'todo': document.getElementById('todo-list'),
+                'in-progress': document.getElementById('in-progress-list'),
+                'done': document.getElementById('done-list')
+            };
+
+            const db = window.db;
+            const userId = window.userId;
+            const appId = window.appId;
+
+            if (!db || !userId) {
+                console.error("Database or User ID not available.");
+                return;
+            }
+
+            // Referencia a la colección de tareas del usuario
+            const userTasksRef = collection(db, `artifacts/${appId}/users/${userId}/tasks`);
+
+            // Escuchamos cambios en la base de datos en tiempo real
+            onSnapshot(userTasksRef, (snapshot) => {
+                console.log("Datos de la base de datos actualizados.");
+                // Limpiamos las listas antes de redibujar
+                lists['todo'].innerHTML = '';
+                lists['in-progress'].innerHTML = '';
+                lists['done'].innerHTML = '';
+
+                if (snapshot.empty) {
+                    // Si no hay tareas, mostramos un mensaje
+                    lists['todo'].innerHTML = '<p class="text-center text-gray-400 text-sm italic">Arrastra o crea una tarea.</p>';
+                    console.log("No hay tareas en la base de datos.");
+                } else {
+                    snapshot.forEach((doc) => {
+                        const taskData = doc.data();
+                        const taskId = doc.id;
+                        renderTaskCard(taskData, taskId, lists[taskData.status]);
+                    });
+                }
+            }, (error) => {
+                console.error("Error al escuchar las tareas:", error);
+                showMessage("Error al cargar las tareas. Por favor, recarga la página.", "error");
+            });
+
+            // Función para añadir una nueva tarea a la base de datos
+            addTaskBtn.addEventListener('click', async () => {
+                const taskName = taskInput.value.trim();
+                if (taskName === '') {
+                    showMessage("El título de la tarea no puede estar vacío.", "error");
+                    return;
+                }
+
+                try {
+                    await addDoc(userTasksRef, {
+                        title: taskName,
+                        status: 'todo', // El estado inicial siempre es 'por hacer'
+                        createdAt: serverTimestamp()
+                    });
+                    taskInput.value = '';
+                    showMessage("Tarea añadida con éxito.", "success");
+                    console.log(`Tarea "${taskName}" añadida a la base de datos.`);
+                } catch (e) {
+                    console.error("Error adding document: ", e);
+                    showMessage("Hubo un error al añadir la tarea.", "error");
+                }
+            });
+
+            // Función para renderizar una tarjeta de tarea en el DOM
+            function renderTaskCard(task, taskId, parentElement) {
+                const card = document.createElement('div');
+                card.id = `task-${taskId}`;
+                card.classList.add('kanban-card', 'bg-white', 'p-4', 'rounded-lg', 'shadow-sm', 'border', 'border-gray-200');
+                card.setAttribute('draggable', true);
+                card.textContent = task.title;
+
+                // Eventos de arrastrar y soltar
+                card.addEventListener('dragstart', (e) => {
+                    e.dataTransfer.setData('text/plain', taskId);
+                });
+
+                parentElement.appendChild(card);
+            }
+
+            // --- Lógica de Drag and Drop ---
+            window.allowDrop = function(e) {
+                e.preventDefault();
+                e.target.closest('.kanban-column').classList.add('drag-over');
+            }
+            
+            window.dragLeave = function(e) {
+                e.target.closest('.kanban-column').classList.remove('drag-over');
+            }
+
+
+            window.drop = async function(e, newStatus) {
+                e.preventDefault();
+                e.target.closest('.kanban-column').classList.remove('drag-over');
+                
+                const taskId = e.dataTransfer.getData('text/plain');
+                if (!taskId) return;
+
+                const taskRef = doc(db, userTasksRef.path, taskId);
+                
+                try {
+                    // Actualizamos el estado de la tarea en la base de datos
+                    await updateDoc(taskRef, {
+                        status: newStatus
+                    });
+                    showMessage(`Tarea movida a la columna "${newStatus}".`, "success");
+                    console.log(`Tarea ${taskId} movida a la columna ${newStatus}.`);
+                } catch (error) {
+                    console.error("Error updating task status:", error);
+                    showMessage("Error al mover la tarea.", "error");
+                }
+            }
+        };
+
+        // Lógica de animación de fondo
+        const backgroundCanvas = document.createElement('canvas');
+        document.body.appendChild(backgroundCanvas);
+        backgroundCanvas.id = 'backgroundCanvas';
+        backgroundCanvas.style.cssText = 'position: fixed; top: 0; left: 0; width: 100%; height: 100%; z-index: -1; opacity: 0.8;';
+        
+        const bgCtx = backgroundCanvas.getContext('2d');
+        const particles = [];
+        const numParticles = 50;
+
+        function resizeBackgroundCanvas() {
+            backgroundCanvas.width = window.innerWidth;
+            backgroundCanvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resizeBackgroundCanvas);
+        resizeBackgroundCanvas();
+
+        class Particle {
+            constructor() {
+                this.x = Math.random() * backgroundCanvas.width;
+                this.y = Math.random() * backgroundCanvas.height;
+                this.size = Math.random() * 3 + 1;
+                this.speedX = Math.random() * 0.5 - 0.25;
+                this.speedY = Math.random() * 0.5 - 0.25;
+            }
+            update() {
+                this.x += this.speedX;
+                this.y += this.speedY;
+
+                if (this.x > backgroundCanvas.width) this.x = 0;
+                if (this.x < 0) this.x = backgroundCanvas.width;
+                if (this.y > backgroundCanvas.height) this.y = 0;
+                if (this.y < 0) this.y = backgroundCanvas.height;
+            }
+            draw() {
+                bgCtx.fillStyle = 'rgba(100, 100, 200, 0.3)';
+                bgCtx.beginPath();
+                bgCtx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+                bgCtx.fill();
+            }
+        }
+
+        function createParticles() {
+            for (let i = 0; i < numParticles; i++) {
+                particles.push(new Particle());
+            }
+        }
+        createParticles();
+
+        function animateBackground() {
+            bgCtx.clearRect(0, 0, backgroundCanvas.width, backgroundCanvas.height);
+            particles.forEach(particle => {
+                particle.update();
+                particle.draw();
+            });
+            requestAnimationFrame(animateBackground);
+        }
+        
+        window.addEventListener('load', function() {
+            animateBackground();
+        });
+    </script>
+</body>
+</html>
